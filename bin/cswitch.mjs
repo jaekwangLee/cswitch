@@ -6,11 +6,12 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createAccounts, DEFAULT_ALIAS } from '../lib/accounts.mjs';
 import { createUsage, accountLines } from '../lib/usage.mjs';
-import { syncDesktopSessions, runningDesktopPid, profileHasSessions } from '../lib/desktop.mjs';
+import { syncDesktopSessions, runningDesktopPid, profileHasSessions, strayMainPid } from '../lib/desktop.mjs';
 
 const HOME = homedir();
 const AGENT = process.env.JK_AGENT_HOME || null;                    // 선택: JK Agent OS 설치 폴더 (Slack 서버 계정도 함께 전환)
 const POINTER = join(HOME, '.config', 'claude-account');          // ~/.zshrc 의 claude() 가 읽는다 (비어 있으면 기본 계정)
+const DESKTOP_POINTER = join(HOME, '.config', 'claude-desktop-account');   // 마지막으로 연 데스크탑 계정(이메일 앞부분) — 실행 앱 「Claude (cswitch)」 가 읽는다
 const SETTINGS = join(HOME, '.config', 'claude-switch.json');     // { claudeBin, desktopMain: 기존 데스크탑 앱에 로그인된 계정 이름 }
 const conf = { claudeBin: 'claude', desktopMain: null, ...(existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, 'utf8')) : {}) };
 
@@ -94,13 +95,44 @@ async function apply(input, flags) {
   out(`  터미널 claude  ✓ 새로 여는 claude 부터 적용 (이미 열린 창은 그대로)`);
   const srv = flags.has('--no-slack') ? (AGENT ? '건너뜀' : null) : await applyServer(p.alias);
   if (srv) out(`  Slack 서버     ${srv}`);
+  if (!flags.has('--no-desktop')) writeFileSync(DESKTOP_POINTER, name, { mode: 0o600 });
   out(`  데스크탑 앱    ${flags.has('--no-desktop') ? '건너뜀' : applyDesktop(name)}`);
+}
+
+// 실행 앱 「Claude (cswitch)」: 마지막으로 전환한 계정의 데스크탑 프로필로 연다 (Dock 의 원래 Claude 는 항상 기존 프로필로 열린다)
+const lastDesktop = () => { try { return readFileSync(DESKTOP_POINTER, 'utf8').trim().toLowerCase() || null; } catch { return null; } };
+function openDesktop() {
+  let name = lastDesktop();
+  name ||= conf.desktopMain ? conf.desktopMain.toLowerCase() : null;
+  if (!name || !/^[a-z0-9._-]+$/.test(name)) { spawn('open', ['-a', 'Claude'], { stdio: 'ignore', detached: true }).unref(); return '✓ 기존 앱을 열었습니다'; }
+  return applyDesktop(name);
+}
+
+// 감시기(LaunchAgent): 원래 Claude 가 기존 프로필로 새로 뜨면, 마지막 계정이 기존 앱 계정이 아닐 때 그 창을 닫고 마지막 계정 프로필로 다시 연다.
+// 감시 시작 전부터 떠 있었거나 마지막 계정이 기존 앱 계정일 때 뜬 기존 앱은 그대로 둔다. 데이터는 건드리지 않는다.
+const WATCH_MS = 1500, sleep = ms => new Promise(r => setTimeout(r, ms));
+const psOut = () => spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).stdout || '';
+async function watchDesktop() {
+  const seen = new Set(); const log = m => out(`${new Date().toISOString()} ${m}`);
+  log(`감시 시작 (기존 앱 계정: ${conf.desktopMain || '미지정'})`);
+  for (;;) {
+    const ps = psOut(), last = lastDesktop(), pid = strayMainPid(ps, seen, last, conf.desktopMain);
+    if (!pid) { const cur = runningDesktopPid(ps, null); if (cur) seen.add(cur); await sleep(WATCH_MS); continue; }
+    log(`기존 프로필 앱(pid ${pid})이 떠서 닫고 ${last} 로 다시 엽니다`);
+    try { process.kill(pid, 'SIGTERM'); } catch { }
+    for (let i = 0; i < 40 && runningDesktopPid(psOut(), null) === pid; i++) await sleep(250);
+    if (runningDesktopPid(psOut(), null) === pid) { log(`pid ${pid} 가 닫히지 않아 그대로 둠`); seen.add(pid); continue; }
+    try { log(openDesktop().split('\n')[0]); } catch (e) { log(`다시 열기 실패 (${e.code || e.message})`); }
+    await sleep(WATCH_MS);
+  }
 }
 
 if (import.meta.url !== `file://${process.argv[1]}`) { /* imported for tests */ } else {
 const [cmd, ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter(x => x.startsWith('--'))); const arg = rest.find(x => !x.startsWith('--'));
 if (cmd === 'list') await list();
+else if (cmd === 'desktop') out(openDesktop());
+else if (cmd === 'watch') await watchDesktop();
 else if (cmd === 'sync') out(JSON.stringify(syncDesktopSessions()));
 else if (cmd === 'wait-sync' && arg) await waitSync(arg);
 else if (cmd === 'apply' && arg) await apply(arg, flags);
