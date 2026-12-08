@@ -136,6 +136,7 @@ CLAUDE_CONFIG_DIR=~/.claude-alice-side claude auth login
 - 계정마다 별도 프로필(`~/Library/Application Support/Claude-acct-<이메일 앞부분>`)로 앱을 띄웁니다. 이미 떠 있으면 새로 띄우지 않고 그 창을 앞으로 가져옵니다.
 - `desktopMain`(셋업 6단계)에 지정한 계정은 별도 프로필 대신 기존 앱을 씁니다. 지정하지 않으면 그 계정도 새 창이 생겨 로그인을 한 번 더 해야 합니다.
 - 프로필끼리 Code 탭 세션 목록을 심볼릭 링크로 연결해, 어느 계정 창에서도 같은 목록이 보입니다. 실제 세션 파일은 건드리지 않습니다. 새 프로필에서 세션을 하나 만들어야 연결 대상이 됩니다.
+- 설정 → 개발자 → **구성 편집**의 MCP 서버 설정(`claude_desktop_config.json`의 `mcpServers`)은 `desktopMain` 앱 것을 정본으로, 전환할 때 그 계정 프로필에 복사합니다. 다른 설정(`preferences` 등)은 계정마다 그대로 둡니다. 처음 덮어쓸 때 원래 파일을 `claude_desktop_config.json.cswitch-bak`으로 남깁니다. MCP 서버는 **기존 앱에서 고칩니다** — 다른 계정 창에서 고친 내용은 다음 전환 때 덮어써집니다. 앱은 시작할 때 이 파일을 읽으므로 이미 열린 창은 종료 후 다시 열어야 적용됩니다. `desktopMain`을 지정하지 않으면 맞추지 않습니다.
 
 ### 동작 원리
 
@@ -170,7 +171,7 @@ bin/cswitch                선택 화면 (bash + fzf)
 bin/cswitch.mjs            list / apply / sync
 lib/accounts.mjs           ~/.claude-<이름> 폴더 발견
 lib/usage.mjs              /usage 파싱 · 계정 줄 목록
-lib/desktop.mjs            세션 목록 연결 · 실행 중인 프로필 감지
+lib/desktop.mjs            세션 목록 연결 · 구성 편집(MCP) 설정 맞춤 · 실행 중인 프로필 감지
 shell/claude-account.zsh   claude() 셸 함수
 test/                      node --test
 ```
