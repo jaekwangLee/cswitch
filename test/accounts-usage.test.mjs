@@ -69,7 +69,7 @@ test('lines: 한 줄에 주간·리셋·5시간·리셋·모델별 주간 (시�
     r('claudius', 78, at(12, 14, 8), 41, at(12, 8, 17), [{ model: 'Fable', pct: 5 }]),
     r('claribel', 60, at(12, 14, 8), 0, null, []),
   ], 'claudius');
-  assert.equal(lines[0].text, '  claribel  ██████░░░░  60%  12/14 08:00  ░░░░░   0%  -          -');
-  assert.equal(lines[1].text, '▶ claudius  ████████░░  78%  12/14 08:00  ██░░░  41%  17:00     5%');
+  assert.equal(lines[0].text, '  claribel    ██████░░░░  60%    12/14 08:00    ░░░░░   0%    -            -');
+  assert.equal(lines[1].text, '▶ claudius    ████████░░  78%    12/14 08:00    ██░░░  41%    17:00       5%');
   assert.match(header, /주간 +리셋 +5시간 +리셋 +Fable$/);
 });
