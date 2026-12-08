@@ -28,8 +28,8 @@ test('accounts: ~/.claude-<별칭> 폴더만 계정으로 잡고 기본 계정�
 });
 
 test('usage: /usage 출력에서 퍼센트만 뽑고, 없으면 null', () => {
-  assert.deepEqual(parseUsage(JSON.parse(USAGE(5)).result), { session: 5, week: 6, models: [{ model: 'Fable', pct: 7 }] });
-  assert.deepEqual(parseUsage('nothing'), { session: null, week: null, models: [] });
+  assert.deepEqual(parseUsage(JSON.parse(USAGE(5)).result), { session: 5, week: 6, models: [{ model: 'Fable', pct: 7, reset: null }], sessionReset: null, weekReset: null });
+  assert.deepEqual(parseUsage('nothing'), { session: null, week: null, models: [], sessionReset: null, weekReset: null });
 });
 
 test('probe: 계정 폴더별로 읽고, 못 읽은 계정은 ok=false (수치를 지어내지 않는다)', async () => {
@@ -47,4 +47,29 @@ test('lines: 주간 여유 많은 순, 한도 소진 ⛔·임박 ⚠️, 소진 
   assert.deepEqual(lines.map(l => l.alias), ['c', 'b', 'a', 'd']);
   assert.equal(best.alias, 'c');
   assert.match(lines[1].text, /^▶ b .* ⚠️$/); assert.match(lines[2].text, /⛔$/); assert.match(lines[3].text, /확인 불가/);
+});
+
+const REAL = `Current session: 41% used · resets Dec 8 at 5pm (Asia/Seoul)
+Current week (all models): 78% used · resets Dec 14 at 8am (Asia/Seoul)
+Current week (Fable): 5% used · resets Dec 14 at 8:30am (Asia/Seoul)`;
+
+test('usage: 리셋 시점을 CLI 가 보고한 그대로 읽고, 형식을 모르면 null', () => {
+  const u = parseUsage(REAL);
+  assert.deepEqual(u.sessionReset, { month: 12, day: 8, hour: 17, minute: 0 });
+  assert.deepEqual(u.weekReset, { month: 12, day: 14, hour: 8, minute: 0 });
+  assert.deepEqual(u.models, [{ model: 'Fable', pct: 5, reset: { month: 12, day: 14, hour: 8, minute: 30 } }]);
+  assert.deepEqual(parseUsage('Current session: 3% used · resets 12am (Asia/Seoul)').sessionReset, { month: null, day: null, hour: 0, minute: 0 });
+  assert.equal(parseUsage('Current session: 3% used · resets soon').sessionReset, null);
+});
+
+test('lines: 한 줄에 주간·리셋·5시간·리셋·모델별 주간 (시안 A)', () => {
+  const at = (month, day, hour, minute = 0) => ({ month, day, hour, minute });
+  const r = (alias, week, wr, session, sr, models) => ({ alias, account: `${alias}@x.y`, ok: true, usage: { week, weekReset: wr, session, sessionReset: sr, models } });
+  const { header, lines } = accountLines([
+    r('claudius', 78, at(12, 14, 8), 41, at(12, 8, 17), [{ model: 'Fable', pct: 5 }]),
+    r('claribel', 60, at(12, 14, 8), 0, null, []),
+  ], 'claudius');
+  assert.equal(lines[0].text, '  claribel  ██████░░░░  60%  12/14 08:00  ░░░░░   0%  -          -');
+  assert.equal(lines[1].text, '▶ claudius  ████████░░  78%  12/14 08:00  ██░░░  41%  17:00     5%');
+  assert.match(header, /주간 +리셋 +5시간 +리셋 +Fable$/);
 });
