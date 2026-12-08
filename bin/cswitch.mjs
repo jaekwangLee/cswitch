@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createAccounts, DEFAULT_ALIAS } from '../lib/accounts.mjs';
 import { createUsage, accountLines } from '../lib/usage.mjs';
-import { syncDesktopSessions, runningDesktopPid, profileHasSessions, strayMainPid } from '../lib/desktop.mjs';
+import { syncDesktopSessions, runningDesktopPid, profileHasSessions, syncDesktopConfig, strayMainPid } from '../lib/desktop.mjs';
 
 const HOME = homedir();
 const AGENT = process.env.JK_AGENT_HOME || null;                    // 선택: JK Agent OS 설치 폴더 (Slack 서버 계정도 함께 전환)
@@ -73,6 +73,11 @@ function applyDesktop(name) {
   const waiting = !main && !profileHasSessions(dir) && watchFirstSession(dir);
   if (waiting) note += `\n                 이 창에서 Code 탭 세션을 처음 만들면 기존 세션 목록이 자동으로 연결됩니다 (${WAIT_MIN}분 동안 대기 · 연결 후 창을 닫았다 열면 보임)`;
   const pid = runningDesktopPid(spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).stdout || '', main ? null : dir);
+  if (!main && conf.desktopMain) {   // 「구성 편집」의 MCP 서버 설정은 기존 앱 것을 정본으로 맞춘다 (앱은 시작할 때 읽는다)
+    let r; try { r = syncDesktopConfig(join(APPSUP, 'Claude'), dir); } catch (e) { r = `fail:${e.code || 'error'}`; }
+    if (r === 'synced') note += `\n                 구성 편집(MCP 서버) 설정을 기존 앱과 맞춤${pid ? ' (이미 열린 창은 종료 후 다시 열어야 적용)' : ''}`;
+    else if (r.startsWith('fail:')) note += `\n                 구성 편집 설정 맞추기 실패 (${r.slice(5)})`;
+  }
   if (pid) {   // 이미 떠 있으면 새로 띄우지 않고 그 창을 앞으로 (open -n 은 같은 프로필이라도 창을 하나 더 만든다)
     spawnSync('osascript', ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`], { stdio: 'ignore' });
     return `✓ 이미 열려 있는 ${main ? '기존' : `${name} 전용`} 앱 창을 앞으로` + note;

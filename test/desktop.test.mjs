@@ -61,6 +61,33 @@ test('profileHasSessions: 프로필에 실제 세션 파일이 생겨야 true (�
   writeFileSync(join(org, 'local_b.json'), '{}'); assert.equal(profileHasSessions(P), true);
 });
 
+import { syncDesktopConfig } from '../lib/desktop.mjs';
+test('desktop config: 기존 앱의 mcpServers 를 그 프로필에 복사하고, 나머지 키는 그대로 둔다', () => {
+  const r = tempDir(); const M = join(r, 'Claude'), P = join(r, 'Claude-acct-x'); for (const d of [M, P]) mkdirSync(d);
+  const F = 'claude_desktop_config.json', read = d => JSON.parse(readFileSync(join(d, F), 'utf8'));
+  writeFileSync(join(M, F), JSON.stringify({ mcpServers: { a: { command: 'x' } }, preferences: { k: 'main' } }));
+  writeFileSync(join(P, F), JSON.stringify({ mcpServers: { old: {} }, preferences: { k: 'mine' }, coworkUserFilesPath: '/p' }));
+  assert.equal(syncDesktopConfig(M, P), 'synced');
+  assert.deepEqual(read(P), { mcpServers: { a: { command: 'x' } }, preferences: { k: 'mine' }, coworkUserFilesPath: '/p' });
+  assert.deepEqual(JSON.parse(readFileSync(join(P, F + '.cswitch-bak'), 'utf8')).mcpServers, { old: {} });   // 처음 덮어쓸 때 원본 백업
+  assert.equal(lstatSync(join(P, F)).mode & 0o777, 0o600);
+  assert.equal(syncDesktopConfig(M, P), 'same');                                       // 같으면 쓰지 않는다
+  writeFileSync(join(M, F), JSON.stringify({ preferences: {} }));
+  assert.equal(syncDesktopConfig(M, P), 'synced'); assert.equal('mcpServers' in read(P), false);   // 기존 앱에서 지우면 따라 지운다
+  assert.equal(JSON.parse(readFileSync(join(P, F + '.cswitch-bak'), 'utf8')).mcpServers.old !== undefined, true);   // 백업은 첫 원본 유지
+});
+
+test('desktop config: 프로필이 없거나 파일이 깨졌으면 건드리지 않는다', () => {
+  const r = tempDir(); const M = join(r, 'Claude'), P = join(r, 'Claude-acct-x'), F = 'claude_desktop_config.json';
+  assert.equal(syncDesktopConfig(M, P), 'skip');                                       // 기존 앱 설정 없음
+  mkdirSync(M); writeFileSync(join(M, F), JSON.stringify({ mcpServers: { a: {} } }));
+  assert.equal(syncDesktopConfig(M, P), 'skip'); assert.equal(existsSync(P), false);   // 처음 여는 프로필은 만들지 않는다
+  mkdirSync(P); writeFileSync(join(P, F), '{ broken');
+  assert.equal(syncDesktopConfig(M, P), 'skip'); assert.equal(readFileSync(join(P, F), 'utf8'), '{ broken');
+  unlinkSync(join(P, F)); assert.equal(syncDesktopConfig(M, P), 'synced');            // 폴더는 있는데 파일이 없으면 새로 만든다
+  assert.deepEqual(JSON.parse(readFileSync(join(P, F), 'utf8')), { mcpServers: { a: {} } });
+});
+
 import { strayMainPid } from '../lib/desktop.mjs';
 test('strayMainPid: 마지막 계정이 기존 앱 계정이 아닐 때 새로 뜬 기존 프로필 앱만 골라낸다', () => {
   const S = '/Users/t/Library/Application Support', EXE = '/Applications/Claude.app/Contents/MacOS/Claude';
