@@ -1,7 +1,7 @@
 // 데스크탑 세션 목록 연결: 같은 조직 폴더끼리 연결만 만들고, 실제 파일·다른 조직·예약 작업은 건드리지 않는다
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, lstatSync, readFileSync, existsSync, unlinkSync, utimesSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, lstatSync, readFileSync, existsSync, unlinkSync, utimesSync, readdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkdtempSync } from 'node:fs'; import { tmpdir } from 'node:os';
 const tempDir = () => mkdtempSync(join(tmpdir(), 'cswitch-'));
@@ -49,4 +49,14 @@ test('desktop pid: 같은 프로필 앱이 떠 있으면 그 pid, 이름이 앞�
   assert.equal(runningDesktopPid(ps, `${S}/Claude-acct-work`), null);   // workshop 의 앞부분 · Helper 만 있음
   assert.equal(runningDesktopPid(ps, null), 100);                          // 주 프로필 = --user-data-dir 없음
   assert.equal(runningDesktopPid('', null), null);
+});
+
+import { profileHasSessions } from '../lib/desktop.mjs';
+test('profileHasSessions: 프로필에 실제 세션 파일이 생겨야 true (연결·빈 폴더·없는 프로필은 false)', () => {
+  const r = tempDir(); const P = join(r, 'Claude-acct-x'); const org = join(P, 'claude-code-sessions', 'acct', 'org');
+  assert.equal(profileHasSessions(P), false);                                   // 프로필 없음
+  mkdirSync(org, { recursive: true }); assert.equal(profileHasSessions(P), false);   // 로그인만 하고 세션 없음
+  writeFileSync(join(r, 'src.json'), '{}'); symlinkSync(join(r, 'src.json'), join(org, 'local_a.json'));
+  assert.equal(profileHasSessions(P), false);                                   // 연결만 있으면 아직 자기 세션 아님
+  writeFileSync(join(org, 'local_b.json'), '{}'); assert.equal(profileHasSessions(P), true);
 });

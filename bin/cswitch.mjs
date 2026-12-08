@@ -1,12 +1,12 @@
 // 계정 전환: list → 계정 줄 목록(TSV), apply <이름> → 터미널 claude · 데스크탑 앱(· 선택: JK Agent OS Slack 서버)을 한 번에 바꾼다.
 // 토큰·인증 파일은 읽지 않는다. 계정 판별은 `claude auth status`·`/usage` 출력만 쓴다.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createAccounts, DEFAULT_ALIAS } from '../lib/accounts.mjs';
 import { createUsage, accountLines } from '../lib/usage.mjs';
-import { syncDesktopSessions, runningDesktopPid } from '../lib/desktop.mjs';
+import { syncDesktopSessions, runningDesktopPid, profileHasSessions } from '../lib/desktop.mjs';
 
 const HOME = homedir();
 const AGENT = process.env.JK_AGENT_HOME || null;                    // 선택: JK Agent OS 설치 폴더 (Slack 서버 계정도 함께 전환)
@@ -44,19 +44,40 @@ async function applyServer(alias) {
 }
 
 const APPSUP = join(HOME, 'Library', 'Application Support');
+// 새 프로필은 첫 세션이 생기기 전엔 연결할 폴더가 없다 → 백그라운드에서 첫 세션을 기다렸다가 한 번 연결한다 (프로필당 하나만).
+const WAIT_MIN = 30, WAIT_STEP_MS = 5000;
+const waitPidFile = dir => join(HOME, '.cache', 'cswitch', `wait-${dir.split('/').pop()}.pid`);
+function watchFirstSession(dir) {
+  const pf = waitPidFile(dir);
+  try { process.kill(Number(readFileSync(pf, 'utf8')), 0); return true; } catch { }   // 이미 기다리는 중
+  mkdirSync(join(HOME, '.cache', 'cswitch'), { recursive: true });
+  const c = spawn(process.execPath, [new URL(import.meta.url).pathname, 'wait-sync', dir], { stdio: 'ignore', detached: true });
+  writeFileSync(pf, String(c.pid)); c.unref(); return true;
+}
+async function waitSync(dir) {
+  const pf = waitPidFile(dir), end = Date.now() + WAIT_MIN * 60000;
+  try {
+    while (Date.now() < end) {
+      if (profileHasSessions(dir)) { await new Promise(r => setTimeout(r, WAIT_STEP_MS)); syncDesktopSessions(); return; }   // 파일이 다 쓰이도록 한 박자 쉬고 연결
+      await new Promise(r => setTimeout(r, WAIT_STEP_MS));
+    }
+  } finally { try { if (readFileSync(pf, 'utf8') === String(process.pid)) unlinkSync(pf); } catch { } }
+}
 function applyDesktop(name) {
   if (process.platform !== 'darwin') return '이 OS 는 지원하지 않음 — 건너뜀';
   const main = conf.desktopMain && conf.desktopMain.toLowerCase() === name;
   const dir = join(APPSUP, main ? 'Claude' : `Claude-acct-${name}`);
   const first = !main && !existsSync(dir);
   let note = ''; try { const r = syncDesktopSessions(); if (r.linked || r.cleaned) note = `\n                 세션 목록 연결 +${r.linked}${r.cleaned ? ` · 정리 ${r.cleaned}` : ''} (이미 열려 있던 창은 닫았다 열어야 보임)`; } catch (e) { note = `\n                 세션 목록 연결 실패 (${e.code || 'error'})`; }
+  const waiting = !main && !profileHasSessions(dir) && watchFirstSession(dir);
+  if (waiting) note += `\n                 이 창에서 Code 탭 세션을 처음 만들면 기존 세션 목록이 자동으로 연결됩니다 (${WAIT_MIN}분 동안 대기 · 연결 후 창을 닫았다 열면 보임)`;
   const pid = runningDesktopPid(spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).stdout || '', main ? null : dir);
   if (pid) {   // 이미 떠 있으면 새로 띄우지 않고 그 창을 앞으로 (open -n 은 같은 프로필이라도 창을 하나 더 만든다)
     spawnSync('osascript', ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`], { stdio: 'ignore' });
     return `✓ 이미 열려 있는 ${main ? '기존' : `${name} 전용`} 앱 창을 앞으로` + note;
   }
   spawn('open', main ? ['-a', 'Claude'] : ['-n', '-a', 'Claude', '--args', `--user-data-dir=${dir}`], { stdio: 'ignore', detached: true }).unref();
-  return (main ? '✓ 기존 앱 창을 앞으로' : first ? `✓ ${name} 전용 앱을 열었습니다 — 처음이라 그 창에서 ${name} 계정으로 로그인하고 Code 탭에서 세션을 하나 만들면, 다음 전환부터 기존 세션 목록이 연결됩니다` : `✓ ${name} 전용 앱 창을 열었습니다`) + note;
+  return (main ? '✓ 기존 앱 창을 앞으로' : first ? `✓ ${name} 전용 앱을 열었습니다 — 처음이라 그 창에서 ${name} 계정으로 로그인합니다` : `✓ ${name} 전용 앱 창을 열었습니다`) + note;
 }
 
 async function apply(input, flags) {
@@ -81,6 +102,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter(x => x.startsWith('--'))); const arg = rest.find(x => !x.startsWith('--'));
 if (cmd === 'list') await list();
 else if (cmd === 'sync') out(JSON.stringify(syncDesktopSessions()));
+else if (cmd === 'wait-sync' && arg) await waitSync(arg);
 else if (cmd === 'apply' && arg) await apply(arg, flags);
 else { out('usage: cswitch [이름] [--no-slack] [--no-desktop]'); process.exitCode = 2; }
 }
