@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# 계정 전환 화면: 사용량 막대를 보고 ↑↓·Enter 로 고르면 터미널 claude · 데스크탑 앱(· 선택: JK Agent OS Slack 서버)이 그 계정으로 바뀐다.
+# 사용: cswitch            → 선택 화면
+#       cswitch work       → 바로 전환   (옵션: --no-slack --no-desktop)
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NODE="${CSWITCH_NODE:-$(command -v node)}"
+flags=(); name=""
+for a in "$@"; do case "$a" in --*) flags+=("$a");; *) name="$a";; esac; done
+if [ -z "$name" ]; then
+  command -v fzf >/dev/null || { echo "fzf 가 필요합니다 (brew install fzf). 또는: cswitch 이름"; exit 1; }
+  printf '계정 사용량을 읽는 중…\r' >&2
+  data="$("$NODE" "$ROOT/bin/cswitch.mjs" list)"
+  header="$(printf '%s\n' "$data" | awk -F'\t' '$1=="#"{print $2}')"
+  best="$(printf '%s\n' "$data" | awk -F'\t' '$1=="!"{print $2}')"
+  name="$(printf '%s\n' "$data" | awk -F'\t' '$1!="#" && $1!="!"' | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --border=rounded \
+    --height=24 --prompt='계정 ❯ ' --header="$header"$'\n'"↑↓ 이동 · Enter 전환 · Esc 취소 · ▶ 지금 계정 · 여유 많은 순${best:+ · 추천 $best}" | cut -f1)" || { echo "취소했습니다"; exit 0; }
+  [ -n "$name" ] || { echo "취소했습니다"; exit 0; }
+fi
+exec "$NODE" "$ROOT/bin/cswitch.mjs" apply "$name" ${flags[@]+"${flags[@]}"}

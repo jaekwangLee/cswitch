@@ -1,0 +1,86 @@
+// 계정 전환: list → 계정 줄 목록(TSV), apply <이름> → 터미널 claude · 데스크탑 앱(· 선택: JK Agent OS Slack 서버)을 한 번에 바꾼다.
+// 토큰·인증 파일은 읽지 않는다. 계정 판별은 `claude auth status`·`/usage` 출력만 쓴다.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createAccounts, DEFAULT_ALIAS } from '../lib/accounts.mjs';
+import { createUsage, accountLines } from '../lib/usage.mjs';
+import { syncDesktopSessions, runningDesktopPid } from '../lib/desktop.mjs';
+
+const HOME = homedir();
+const AGENT = process.env.JK_AGENT_HOME || null;                    // 선택: JK Agent OS 설치 폴더 (Slack 서버 계정도 함께 전환)
+const POINTER = join(HOME, '.config', 'claude-account');          // ~/.zshrc 의 claude() 가 읽는다 (비어 있으면 기본 계정)
+const SETTINGS = join(HOME, '.config', 'claude-switch.json');     // { claudeBin, desktopMain: 기존 데스크탑 앱에 로그인된 계정 이름 }
+const conf = { claudeBin: 'claude', desktopMain: null, ...(existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, 'utf8')) : {}) };
+
+const accounts = createAccounts();
+const usage = createUsage({ claudeBin: conf.claudeBin, cwd: join(HOME, '.cache', 'cswitch'), accounts });
+const pointer = () => { try { return readFileSync(POINTER, 'utf8').trim() || DEFAULT_ALIAS; } catch { return DEFAULT_ALIAS; } };
+const nameOf = r => (r.account ? r.account.split('@')[0].toLowerCase() : r.alias);
+const out = s => process.stdout.write(s + '\n');
+
+async function list() {
+  const rows = await Promise.all(accounts.list().map(a => usage.probe(a.alias)));
+  const { header, best, lines } = accountLines(rows, pointer());
+  out(`#\t${header}`);
+  for (const l of lines) out(`${l.alias}\t${l.text}`);
+  if (best) out(`!\t${best.alias}`);
+}
+
+function serverPid(root) {
+  let pid; try { pid = Number(readFileSync(resolve(root, 'state/worker.pid'), 'utf8')); } catch { return null; }
+  if (!Number.isInteger(pid) || pid < 2) return null;
+  try { process.kill(pid, 0); return pid; } catch (e) { return e.code === 'EPERM' ? pid : null; }
+}
+async function applyServer(alias) {
+  if (!AGENT) return null;
+  const dbPath = resolve(AGENT, 'state/tasks.sqlite'); if (!existsSync(dbPath)) return 'JK Agent OS 설치를 찾지 못함 — 건너뜀';
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(dbPath); db.exec('PRAGMA busy_timeout=3000');
+  db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('account', alias); db.close();
+  const pid = serverPid(AGENT); if (!pid) return '저장됨 (서버가 꺼져 있어 다음 시작 때 적용)';
+  process.kill(pid, 'SIGUSR2'); return '✓ 전환 (지금부터 시작하는 실행에 적용)';
+}
+
+const APPSUP = join(HOME, 'Library', 'Application Support');
+function applyDesktop(name) {
+  if (process.platform !== 'darwin') return '이 OS 는 지원하지 않음 — 건너뜀';
+  const main = conf.desktopMain && conf.desktopMain.toLowerCase() === name;
+  const dir = join(APPSUP, main ? 'Claude' : `Claude-acct-${name}`);
+  const first = !main && !existsSync(dir);
+  let note = ''; try { const r = syncDesktopSessions(); if (r.linked || r.cleaned) note = `\n                 세션 목록 연결 +${r.linked}${r.cleaned ? ` · 정리 ${r.cleaned}` : ''} (이미 열려 있던 창은 닫았다 열어야 보임)`; } catch (e) { note = `\n                 세션 목록 연결 실패 (${e.code || 'error'})`; }
+  const pid = runningDesktopPid(spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).stdout || '', main ? null : dir);
+  if (pid) {   // 이미 떠 있으면 새로 띄우지 않고 그 창을 앞으로 (open -n 은 같은 프로필이라도 창을 하나 더 만든다)
+    spawnSync('osascript', ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`], { stdio: 'ignore' });
+    return `✓ 이미 열려 있는 ${main ? '기존' : `${name} 전용`} 앱 창을 앞으로` + note;
+  }
+  spawn('open', main ? ['-a', 'Claude'] : ['-n', '-a', 'Claude', '--args', `--user-data-dir=${dir}`], { stdio: 'ignore', detached: true }).unref();
+  return (main ? '✓ 기존 앱 창을 앞으로' : first ? `✓ ${name} 전용 앱을 열었습니다 — 처음이라 그 창에서 ${name} 계정으로 로그인하고 Code 탭에서 세션을 하나 만들면, 다음 전환부터 기존 세션 목록이 연결됩니다` : `✓ ${name} 전용 앱 창을 열었습니다`) + note;
+}
+
+async function apply(input, flags) {
+  const all = await Promise.all(accounts.list().map(a => ({ ...a })));
+  let a = all.find(x => x.alias.toLowerCase() === input.toLowerCase());
+  let p = a ? await usage.probe(a.alias) : null;
+  if (!p) { const rows = await Promise.all(all.map(x => usage.probe(x.alias))); p = rows.find(r => nameOf(r) === input.toLowerCase()) || null; }   // 로그인 이메일 앞부분으로도 받는다
+  if (!p) { out(`등록되지 않은 계정: ${input}`); process.exitCode = 2; return; }
+  if (!p.ok) { out(`⚠️ ${p.alias} 계정은 지금 쓸 수 없어 전환하지 않았습니다 (사용량 확인 불가 — 로그인 만료일 수 있음)\n   재로그인: ${p.dir ? `CLAUDE_CONFIG_DIR=${p.dir} ` : ''}claude auth login`); process.exitCode = 1; return; }
+  const name = nameOf(p);
+  mkdirSync(join(HOME, '.config'), { recursive: true });
+  writeFileSync(POINTER, p.dir ? p.alias : '', { mode: 0o600 });
+  out(`→ ${name} 로 전환`);
+  out(`  터미널 claude  ✓ 새로 여는 claude 부터 적용 (이미 열린 창은 그대로)`);
+  const srv = flags.has('--no-slack') ? (AGENT ? '건너뜀' : null) : await applyServer(p.alias);
+  if (srv) out(`  Slack 서버     ${srv}`);
+  out(`  데스크탑 앱    ${flags.has('--no-desktop') ? '건너뜀' : applyDesktop(name)}`);
+}
+
+if (import.meta.url !== `file://${process.argv[1]}`) { /* imported for tests */ } else {
+const [cmd, ...rest] = process.argv.slice(2);
+const flags = new Set(rest.filter(x => x.startsWith('--'))); const arg = rest.find(x => !x.startsWith('--'));
+if (cmd === 'list') await list();
+else if (cmd === 'sync') out(JSON.stringify(syncDesktopSessions()));
+else if (cmd === 'apply' && arg) await apply(arg, flags);
+else { out('usage: cswitch [이름] [--no-slack] [--no-desktop]'); process.exitCode = 2; }
+}

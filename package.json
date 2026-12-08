@@ -1,0 +1,9 @@
+{
+  "name": "cswitch",
+  "version": "0.1.0",
+  "description": "Switch between multiple Claude Code accounts (CLI + Claude desktop app) with a usage-bar picker",
+  "type": "module",
+  "bin": { "cswitch": "bin/cswitch" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "engines": { "node": ">=22.5" }
+}

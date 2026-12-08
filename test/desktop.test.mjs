@@ -1,0 +1,52 @@
+// 데스크탑 세션 목록 연결: 같은 조직 폴더끼리 연결만 만들고, 실제 파일·다른 조직·예약 작업은 건드리지 않는다
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync, lstatSync, readFileSync, existsSync, unlinkSync, utimesSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { mkdtempSync } from 'node:fs'; import { tmpdir } from 'node:os';
+const tempDir = () => mkdtempSync(join(tmpdir(), 'cswitch-'));
+
+import { syncDesktopSessions } from '../lib/desktop.mjs';
+
+test('desktop sync: 없는 세션은 연결하고, 실제 파일은 그대로 두며, 끊어진 연결은 치운다', () => {
+  const r = tempDir(); const A = join(r, 'a'), B = join(r, 'b'), C = join(r, 'c');
+  for (const d of [A, B, C]) mkdirSync(d);
+  writeFileSync(join(A, 'local_1.json'), 'A1'); writeFileSync(join(A, 'local_2.json'), 'A2-old'); writeFileSync(join(A, 'scheduled-tasks.json'), 'S');
+  writeFileSync(join(B, 'local_2.json'), 'B2-new'); writeFileSync(join(B, 'local_3.json'), 'B3');
+  utimesSync(join(A, 'local_2.json'), 1000, 1000);
+  writeFileSync(join(C, 'local_9.json'), 'C9');
+  const folders = [{ org: 'o1', dir: A }, { org: 'o1', dir: B }, { org: 'o2', dir: C }];
+  assert.deepEqual(syncDesktopSessions(folders), { folders: 3, linked: 2, cleaned: 0 });
+  assert.equal(readFileSync(join(B, 'local_1.json'), 'utf8'), 'A1'); assert.ok(lstatSync(join(B, 'local_1.json')).isSymbolicLink());
+  assert.equal(readFileSync(join(A, 'local_3.json'), 'utf8'), 'B3');
+  assert.equal(readFileSync(join(A, 'local_2.json'), 'utf8'), 'A2-old'); assert.ok(!lstatSync(join(A, 'local_2.json')).isSymbolicLink());   // 실제 파일 유지
+  assert.equal(existsSync(join(B, 'scheduled-tasks.json')), false);                  // 예약 작업은 공유하지 않는다
+  assert.deepEqual(readdirSync(C), ['local_9.json']);                                // 다른 조직은 섞지 않는다
+  assert.deepEqual(syncDesktopSessions(folders), { folders: 3, linked: 0, cleaned: 0 });   // 두 번째는 변화 없음
+  unlinkSync(join(A, 'local_1.json'));
+  assert.deepEqual(syncDesktopSessions(folders), { folders: 3, linked: 0, cleaned: 1 });   // 원본이 지워지면 연결도 치운다
+  assert.equal(existsSync(join(B, 'local_1.json')), false);
+});
+
+test('desktop sync: 그 계정에서 지운 세션(deleted_ 표시)은 다시 연결하지 않는다', () => {
+  const r = tempDir(); const A = join(r, 'a'), B = join(r, 'b'); for (const d of [A, B]) mkdirSync(d);
+  writeFileSync(join(A, 'local_x1.json'), 'A'); writeFileSync(join(A, 'local_x2.json'), 'A'); mkdirSync(join(B, 'deleted_x1'));
+  assert.deepEqual(syncDesktopSessions([{ org: 'o', dir: A }, { org: 'o', dir: B }]), { folders: 2, linked: 1, cleaned: 0 });
+  assert.equal(existsSync(join(B, 'local_x1.json')), false); assert.equal(existsSync(join(B, 'local_x2.json')), true);
+});
+
+import { runningDesktopPid } from '../lib/desktop.mjs';
+test('desktop pid: 같은 프로필 앱이 떠 있으면 그 pid, 이름이 앞부분만 같은 프로필·Helper 는 무시', () => {
+  const S = '/Users/t/Library/Application Support';
+  const ps = [
+    `  100 /Applications/Claude.app/Contents/MacOS/Claude`,
+    `  200 /Applications/Claude.app/Contents/MacOS/Claude --user-data-dir=${S}/Claude-acct-workshop`,
+    `  300 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper --user-data-dir=${S}/Claude-acct-work --type=gpu`,
+    `  400 /Applications/Claude.app/Contents/MacOS/Claude --user-data-dir=${S}/Claude-acct-personal --foo`,
+  ].join('\n');
+  assert.equal(runningDesktopPid(ps, `${S}/Claude-acct-workshop`), 200);
+  assert.equal(runningDesktopPid(ps, `${S}/Claude-acct-personal`), 400);
+  assert.equal(runningDesktopPid(ps, `${S}/Claude-acct-work`), null);   // workshop 의 앞부분 · Helper 만 있음
+  assert.equal(runningDesktopPid(ps, null), 100);                          // 주 프로필 = --user-data-dir 없음
+  assert.equal(runningDesktopPid('', null), null);
+});
