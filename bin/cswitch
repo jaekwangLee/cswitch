@@ -13,8 +13,11 @@ if [ -z "$name" ]; then
   data="$("$NODE" "$ROOT/bin/cswitch.mjs" list)"
   header="$(printf '%s\n' "$data" | awk -F'\t' '$1=="#"{print $2}')"
   best="$(printf '%s\n' "$data" | awk -F'\t' '$1=="!"{print $2}')"
+  help="▶ 지금 계정 · 여유 많은 순${best:+ · 추천 $best}"$'\n'"↑↓ 이동 · Enter 전환 · Esc 취소"   # 정보 / 조작법 2줄
+  if fzf --help 2>&1 | grep -q -- '--footer='; then place=(--header="$header" --footer="$help")   # 도움말은 표 아래
+  else place=(--header="$header"$'\n'"$help"); fi                                             # 옛 fzf: 표 위
   name="$(printf '%s\n' "$data" | awk -F'\t' '$1!="#" && $1!="!"' | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --border=rounded \
-    --height=24 --prompt='계정 ❯ ' --header="$header"$'\n'"↑↓ 이동 · Enter 전환 · Esc 취소 · ▶ 지금 계정 · 여유 많은 순${best:+ · 추천 $best}" | cut -f1)" || { echo "취소했습니다"; exit 0; }
+    --height=24 --prompt='계정 ❯ ' "${place[@]}" | cut -f1)" || { echo "취소했습니다"; exit 0; }
   [ -n "$name" ] || { echo "취소했습니다"; exit 0; }
 fi
 exec "$NODE" "$ROOT/bin/cswitch.mjs" apply "$name" ${flags[@]+"${flags[@]}"}
