@@ -87,3 +87,15 @@ test('desktop config: 프로필이 없거나 파일이 깨졌으면 건드리지
   unlinkSync(join(P, F)); assert.equal(syncDesktopConfig(M, P), 'synced');            // 폴더는 있는데 파일이 없으면 새로 만든다
   assert.deepEqual(JSON.parse(readFileSync(join(P, F), 'utf8')), { mcpServers: { a: {} } });
 });
+
+import { strayMainPid } from '../lib/desktop.mjs';
+test('strayMainPid: 마지막 계정이 기존 앱 계정이 아닐 때 새로 뜬 기존 프로필 앱만 골라낸다', () => {
+  const S = '/Users/t/Library/Application Support', EXE = '/Applications/Claude.app/Contents/MacOS/Claude';
+  const ps = `  100 ${EXE}\n  200 ${EXE} --user-data-dir=${S}/Claude-acct-b\n`;
+  assert.equal(strayMainPid(ps, new Set(), 'b', 'a'), 100);          // 마지막 계정 b, 기존 앱 a → 교체 대상
+  assert.equal(strayMainPid(ps, new Set([100]), 'b', 'a'), null);    // 감시 시작 전부터 떠 있던 것은 그대로
+  assert.equal(strayMainPid(ps, new Set(), 'a', 'a'), null);         // 마지막 계정이 기존 앱 계정이면 그대로
+  assert.equal(strayMainPid(ps, new Set(), null, 'a'), null);        // 기록 없음
+  assert.equal(strayMainPid(ps, new Set(), 'b', null), null);        // desktopMain 미지정 → 기존 앱이 누구인지 모름
+  assert.equal(strayMainPid(`  200 ${EXE} --user-data-dir=${S}/Claude-acct-b\n`, new Set(), 'b', 'a'), null);
+});

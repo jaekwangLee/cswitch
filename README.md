@@ -72,13 +72,14 @@ claude                          # 고른 계정으로 실행
 ```
 
 - 전환 후 **새로 실행하는** `claude`부터 적용됩니다.
+- 앱을 완전히 닫았다가 다시 열면 **마지막으로 전환한 계정**으로 열립니다. 원래 Claude 를 열면 잠깐 기존 계정 창이 떴다가 닫히고 마지막 계정 창으로 바뀝니다 (`~/Applications/Claude (cswitch)` 로 열면 바로 열림).
 - 데스크탑이 처음인 계정은 새 창이 열립니다 → 그 창에서 **로그인** → **Code 탭에서 세션 하나 만들기**. 다음부터는 그 창이 앞으로 옵니다.
 - macOS가 "System Events 제어"를 물으면 **허용**합니다.
 
 ## 업데이트
 
 ```bash
-git -C ~/cswitch pull
+git -C ~/cswitch pull && ~/cswitch/install.sh
 ```
 
 ***
@@ -134,6 +135,8 @@ CLAUDE_CONFIG_DIR=~/.claude-alice-side claude auth login
 ### 데스크탑 앱
 
 - 계정마다 별도 프로필(`~/Library/Application Support/Claude-acct-<이메일 앞부분>`)로 앱을 띄웁니다. 이미 떠 있으면 새로 띄우지 않고 그 창을 앞으로 가져옵니다.
+- 계정 프로필은 cswitch 가 `--user-data-dir` 로 띄울 때만 쓰입니다. Dock·Finder 로 원래 Claude 를 열면 이 값 없이 떠서 항상 기존 프로필로 열립니다. 그래서 `install.sh` 가 `~/Applications/Claude (cswitch).app` 을 만듭니다 — 마지막으로 전환한 계정(`~/.config/claude-desktop-account`)의 프로필로 열고, 이미 떠 있으면 그 창을 앞으로 가져옵니다. 처음 누를 때 macOS 가 System Events 제어를 물으면 허용합니다.
+- 원래 Claude(Dock·Spotlight 등)로 열어도 되도록 `install.sh` 가 감시기(LaunchAgent `com.cswitch.desktop-watch`)를 등록합니다. 마지막 계정이 `desktopMain` 이 아닌데 기존 프로필 앱이 새로 뜨면, 그 창을 닫고 마지막 계정 프로필로 엽니다. 데이터는 건드리지 않습니다. 기록: `~/.cache/cswitch/watch.log`. 끄기: `launchctl bootout gui/$(id -u)/com.cswitch.desktop-watch` 후 `~/Library/LaunchAgents/com.cswitch.desktop-watch.plist` 삭제.
 - `desktopMain`(셋업 6단계)에 지정한 계정은 별도 프로필 대신 기존 앱을 씁니다. 지정하지 않으면 그 계정도 새 창이 생겨 로그인을 한 번 더 해야 합니다.
 - 프로필끼리 Code 탭 세션 목록을 심볼릭 링크로 연결해, 어느 계정 창에서도 같은 목록이 보입니다. 실제 세션 파일은 건드리지 않습니다. 새 프로필에서 세션을 하나 만들어야 연결 대상이 됩니다.
 - 설정 → 개발자 → **구성 편집**의 MCP 서버 설정(`claude_desktop_config.json`의 `mcpServers`)은 `desktopMain` 앱 것을 정본으로, 전환할 때 그 계정 프로필에 복사합니다. 다른 설정(`preferences` 등)은 계정마다 그대로 둡니다. 처음 덮어쓸 때 원래 파일을 `claude_desktop_config.json.cswitch-bak`으로 남깁니다. MCP 서버는 **기존 앱에서 고칩니다** — 다른 계정 창에서 고친 내용은 다음 전환 때 덮어써집니다. 앱은 시작할 때 이 파일을 읽으므로 이미 열린 창은 종료 후 다시 열어야 적용됩니다. `desktopMain`을 지정하지 않으면 맞추지 않습니다.
@@ -143,7 +146,7 @@ CLAUDE_CONFIG_DIR=~/.claude-alice-side claude auth login
 - 터미널: 고른 폴더 이름을 `~/.config/claude-account`에 적고, 셸 함수 `claude()`가 `CLAUDE_CONFIG_DIR=~/.claude-<폴더 이름>`으로 실행합니다. `기본`을 고르면 파일이 비워져 `~/.claude`로 실행됩니다. 함수를 거치지 않으려면 `command claude`를 씁니다.
 - 이미 실행 중인 `claude`는 시작한 계정 그대로 갑니다.
 - 토큰·인증 파일은 읽지 않습니다. 계정·사용량은 `claude auth status`와 `claude -p /usage` 출력만 씁니다 (모델 호출 없음). 계정마다 조회하므로 선택 화면이 뜨기까지 몇 초에서 십수 초 걸립니다.
-- `install.sh`는 node·fzf·claude를 점검하고 `~/.zshrc`에 `# >>> cswitch >>>` 블록을 추가합니다. 다시 실행해도 한 번만 들어갑니다.
+- `install.sh`는 node·fzf·claude를 점검하고 `~/.zshrc`에 `# >>> cswitch >>>` 블록을 추가합니다. 다시 실행해도 한 번만 들어갑니다. 실행 앱 `Claude (cswitch)`와 감시기는 다시 실행할 때마다 새로 만듭니다 (cswitch 폴더·node 경로가 바뀌었을 때도 다시 실행).
 
 ### 설정 (선택)
 
