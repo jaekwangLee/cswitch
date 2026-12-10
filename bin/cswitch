@@ -9,15 +9,23 @@ flags=(); name=""
 for a in "$@"; do case "$a" in --*) flags+=("$a");; *) name="$a";; esac; done
 if [ -z "$name" ]; then
   command -v fzf >/dev/null || { echo "fzf 가 필요합니다 (brew install fzf). 또는: cswitch 이름"; exit 1; }
-  printf '계정 사용량을 읽는 중…\r' >&2
-  data="$("$NODE" "$ROOT/bin/cswitch.mjs" list)"
+  M=("$NODE" "$ROOT/bin/cswitch.mjs"); q() { printf '%q ' "${M[@]}" "$@"; }   # fzf 안에서 다시 부를 명령
+  live=(); stale=()
+  if fzf --help 2>&1 | grep -q -- '--footer=' && data="$("${M[@]}" list --cached)"; then
+    stale=(--stale)
+    # 캐시를 바로 띄우고 바로 조작할 수 있게 한다. 새 조회는 뒤에서 돌고, 끝나면 fzf(--listen)에 캐시 다시 읽기를 보낸다 (커서는 같은 계정에 그대로)
+    FZF_API_KEY="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; export FZF_API_KEY
+    live=(--listen --with-shell='bash -c' --bind="start:execute-silent($(q refresh))" --id-nth=1 --track)
+  else
+    printf '계정 사용량을 읽는 중…\r' >&2
+    data="$("${M[@]}" list)"
+  fi
   header="$(printf '%s\n' "$data" | awk -F'\t' '$1=="#"{print $2}')"
-  best="$(printf '%s\n' "$data" | awk -F'\t' '$1=="!"{print $2}')"
-  help="▶ 지금 계정 · 여유 많은 순${best:+ · 추천 $best}"$'\n'"↑↓ 이동 · Enter 전환 · Esc 취소"   # 정보 / 조작법 2줄
+  help="$("${M[@]}" footer ${stale[@]+"${stale[@]}"})"   # 정보 / 조작법 2줄
   if fzf --help 2>&1 | grep -q -- '--footer='; then place=(--header="$header" --footer="$help")   # 도움말은 표 아래
   else place=(--header="$header"$'\n'"$help"); fi                                             # 옛 fzf: 표 위
-  name="$(printf '%s\n' "$data" | awk -F'\t' '$1!="#" && $1!="!"' | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --border=rounded \
-    --height=24 --prompt='계정 ❯ ' "${place[@]}" | cut -f1)" || { echo "취소했습니다"; exit 0; }
+  name="$(printf '%s\n' "$data" | awk -F'\t' '$1!="#"' | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --border=rounded \
+    --height=24 --prompt='계정 ❯ ' "${place[@]}" ${live[@]+"${live[@]}"} | cut -f1)" || { echo "취소했습니다"; exit 0; }
   [ -n "$name" ] || { echo "취소했습니다"; exit 0; }
 fi
 exec "$NODE" "$ROOT/bin/cswitch.mjs" apply "$name" ${flags[@]+"${flags[@]}"}
