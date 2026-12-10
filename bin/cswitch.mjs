@@ -4,8 +4,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from '
 import { spawn, spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAccounts, DEFAULT_ALIAS } from '../lib/accounts.mjs';
 import { createUsage, accountLines } from '../lib/usage.mjs';
+import { saveCache, loadCache, ago } from '../lib/cache.mjs';
 import { syncDesktopSessions, runningDesktopPid, profileHasSessions, syncDesktopConfig, strayMainPid } from '../lib/desktop.mjs';
 
 const HOME = homedir();
@@ -21,12 +23,33 @@ const pointer = () => { try { return readFileSync(POINTER, 'utf8').trim() || DEF
 const nameOf = r => (r.account ? r.account.split('@')[0].toLowerCase() : r.alias);
 const out = s => process.stdout.write(s + '\n');
 
-async function list() {
+// 전환 화면: 마지막 조회 결과(캐시)를 바로 띄우고, 새 값은 뒤에서 받아 fzf 가 목록·머리글·도움말을 바꿔 끼운다.
+const CACHE = join(HOME, '.cache', 'cswitch', 'usage.json');
+async function fresh() {
   const rows = await Promise.all(accounts.list().map(a => usage.probe(a.alias)));
-  const { header, best, lines } = accountLines(rows, pointer());
-  out(`#\t${header}`);
-  for (const l of lines) out(`${l.alias}\t${l.text}`);
-  if (best) out(`!\t${best.alias}`);
+  saveCache(CACHE, rows); return { at: Date.now(), rows };
+}
+const view = c => accountLines(c.rows, pointer());
+const printRows = c => { for (const l of view(c).lines) out(`${l.alias}\t${l.text}`); };
+// list: 새로 조회해 머리글(#)과 줄을 낸다. --cached: 캐시만 (없으면 종료코드 1). rows: 캐시의 줄만 (fzf reload 용).
+async function list(flags) {
+  const c = flags.has('--cached') ? loadCache(CACHE) : await fresh();
+  if (!c) { process.exitCode = 1; return; }
+  out(`#\t${view(c).header}`); printRows(c);
+}
+// 전환 화면을 연 뒤 뒤에서 새로 조회하고, 끝나면 그 fzf(--listen)에 캐시 다시 읽기를 보낸다. fzf 가 이미 닫혔으면 캐시만 남는다.
+async function refresh() {
+  await fresh();
+  const port = process.env.FZF_PORT; if (!port) return;
+  const me = (...a) => [process.execPath, fileURLToPath(import.meta.url), ...a].map(x => `'${x.replaceAll("'", "'\\''")}'`).join(' ');
+  const body = `transform-header(${me('header')})+transform-footer(${me('footer')})+reload(${me('rows')})`;   // reload 를 맨 뒤에: --track 과 함께면 reload 뒤에 이은 동작은 실행되지 않는다
+  await fetch(`http://127.0.0.1:${port}`, { method: 'POST', headers: { 'x-api-key': process.env.FZF_API_KEY || '' }, body }).catch(() => { });
+}
+// 도움말 2줄. --stale: 캐시 값을 보여주는 중이라 갱신 중임을 알린다.
+function footer(flags) {
+  const c = loadCache(CACHE); const best = c && view(c).best;
+  const note = !c ? '' : flags.has('--stale') ? ` · ${ago(c.at)} 값 — 갱신 중…` : ` · ${ago(c.at)} 갱신`;
+  out(`▶ 지금 계정 · 여유 많은 순${best ? ` · 추천 ${best.alias}` : ''}${note}\n↑↓ 이동 · Enter 전환 · Esc 취소`);
 }
 
 function serverPid(root) {
@@ -135,7 +158,12 @@ async function watchDesktop() {
 if (import.meta.url !== `file://${process.argv[1]}`) { /* imported for tests */ } else {
 const [cmd, ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter(x => x.startsWith('--'))); const arg = rest.find(x => !x.startsWith('--'));
-if (cmd === 'list') await list();
+if (cmd === 'list') await list(flags);
+else if (cmd === 'rows') { const c = loadCache(CACHE); if (c) printRows(c); }
+else if (cmd === 'refresh') spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh-run'], { stdio: 'ignore', detached: true }).unref();   // fzf 가 실행 셸을 정리해도 살아남게 분리
+else if (cmd === 'refresh-run') await refresh();
+else if (cmd === 'header') { const c = loadCache(CACHE); if (c) out(view(c).header); }
+else if (cmd === 'footer') footer(flags);
 else if (cmd === 'desktop') out(openDesktop());
 else if (cmd === 'watch') await watchDesktop();
 else if (cmd === 'sync') out(JSON.stringify(syncDesktopSessions()));
