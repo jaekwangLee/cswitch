@@ -73,3 +73,14 @@ test('lines: 한 줄에 주간·리셋·5시간·리셋·모델별 주간 (시�
   assert.equal(lines[1].text, '▶ claudius    ████████░░  78%    12/14 08:00    ██░░░  41%    17:00       5%');
   assert.match(header, /주간 +리셋 +5시간 +리셋 +Fable$/);
 });
+
+test('lines: 기본 폴더가 개별 계정 폴더와 같은 계정이면 기본 줄은 빼고 개별 폴더 값만 보여준다', () => {
+  const r = (alias, account, week) => ({ alias, account, ok: true, usage: { week, session: 0, models: [] } });
+  const rows = [r(DEFAULT_ALIAS, 'Clarence@x.y', 54), r('clarence', 'clarence@x.y', 93), r('claribel', 'claribel@x.y', 30)];
+  const { best, lines } = accountLines(rows, 'clarence');
+  assert.deepEqual(lines.map(l => l.alias), ['claribel', 'clarence']);
+  assert.equal(best.alias, 'claribel');
+  assert.match(lines[1].text, /^▶ clarence .* 93%/);
+  assert.match(accountLines(rows, DEFAULT_ALIAS).lines[1].text, /^▶ clarence/);   // 기본을 쓰는 중이면 같은 계정 줄에 ▶
+  assert.deepEqual(accountLines([r(DEFAULT_ALIAS, 'solo@x.y', 10), r('claribel', 'claribel@x.y', 30)], 'claribel').lines.map(l => l.alias), [DEFAULT_ALIAS, 'claribel']);   // 겹치지 않으면 그대로
+});
