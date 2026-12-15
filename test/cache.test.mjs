@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { saveCache, loadCache, ago } from '../lib/cache.mjs';
+import { saveCache, loadCache, ago, loadingLabel, doneLabel } from '../lib/cache.mjs';
 
 const file = () => join(mkdtempSync(join(tmpdir(), 'cswitch-cache-')), 'usage.json');
 
@@ -28,4 +28,13 @@ test('ago: 몇 분 전 값인지 짧게', () => {
   assert.equal(ago(0, 5 * m), '5분 전');
   assert.equal(ago(0, 125 * m), '2시간 전');
   assert.equal(ago(0, 50 * 60 * m), '2일 전');
+});
+
+test('label: 불러오는 중엔 프레임마다 로더가 돌고, 끝나면 몇 시 기준 최신인지 남긴다', () => {
+  const frames = new Set(Array.from({ length: 10 }, (_, i) => loadingLabel(i)));
+  assert.equal(frames.size, 10);
+  assert.equal(loadingLabel(0), loadingLabel(10));
+  for (const f of frames) assert.match(f, /불러오는 중/);
+  assert.equal(doneLabel(new Date(2026, 11, 15, 9, 5).getTime()), ' ✓ 09:05 기준 최신 정보 · 최신화 완료 ');
+  for (const t of [...frames, doneLabel(0)]) assert.doesNotMatch(t, /[[\]]/);   // fzf 동작 인자를 [] 로 감싸 보낸다
 });

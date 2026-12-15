@@ -7,17 +7,17 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAccounts, DEFAULT_ALIAS } from '../lib/accounts.mjs';
 import { createUsage, accountLines } from '../lib/usage.mjs';
-import { saveCache, loadCache, ago } from '../lib/cache.mjs';
+import { saveCache, loadCache, ago, loadingLabel, doneLabel } from '../lib/cache.mjs';
 import { syncDesktopSessions, runningDesktopPid, profileHasSessions, syncDesktopConfig, strayMainPid } from '../lib/desktop.mjs';
 
 const HOME = homedir();
 const AGENT = process.env.JK_AGENT_HOME || null;                    // 선택: JK Agent OS 설치 폴더 (Slack 서버 계정도 함께 전환)
 const POINTER = join(HOME, '.config', 'claude-account');          // ~/.zshrc 의 claude() 가 읽는다 (비어 있으면 기본 계정)
 const DESKTOP_POINTER = join(HOME, '.config', 'claude-desktop-account');   // 마지막으로 연 데스크탑 계정(이메일 앞부분) — 실행 앱 「Claude (cswitch)」 가 읽는다
-const SETTINGS = join(HOME, '.config', 'claude-switch.json');     // { claudeBin, desktopMain: 기존 데스크탑 앱에 로그인된 계정 이름 }
-const conf = { claudeBin: 'claude', desktopMain: null, ...(existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, 'utf8')) : {}) };
+const SETTINGS = join(HOME, '.config', 'claude-switch.json');     // { claudeBin, desktopMain: 기존 데스크탑 앱에 로그인된 계정 이름, exclude: 전환 대상에서 뺄 계정 이름들 }
+const conf = { claudeBin: 'claude', desktopMain: null, exclude: [], ...(existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, 'utf8')) : {}) };
 
-const accounts = createAccounts();
+const accounts = createAccounts({ exclude: conf.exclude });
 const usage = createUsage({ claudeBin: conf.claudeBin, cwd: join(HOME, '.cache', 'cswitch'), accounts });
 const pointer = () => { try { return readFileSync(POINTER, 'utf8').trim() || DEFAULT_ALIAS; } catch { return DEFAULT_ALIAS; } };
 const nameOf = r => (r.account ? r.account.split('@')[0].toLowerCase() : r.alias);
@@ -29,7 +29,7 @@ async function fresh() {
   const rows = await Promise.all(accounts.list().map(a => usage.probe(a.alias)));
   saveCache(CACHE, rows); return { at: Date.now(), rows };
 }
-const view = c => accountLines(c.rows, pointer());
+const view = c => accountLines(c.rows, pointer(), { exclude: conf.exclude });
 const printRows = c => { for (const l of view(c).lines) out(`${l.alias}\t${l.text}`); };
 // list: 새로 조회해 머리글(#)과 줄을 낸다. --cached: 캐시만 (없으면 종료코드 1). rows: 캐시의 줄만 (fzf reload 용).
 async function list(flags) {
@@ -37,18 +37,26 @@ async function list(flags) {
   if (!c) { process.exitCode = 1; return; }
   out(`#\t${view(c).header}`); printRows(c);
 }
-// 전환 화면을 연 뒤 뒤에서 새로 조회하고, 끝나면 그 fzf(--listen)에 캐시 다시 읽기를 보낸다. fzf 가 이미 닫혔으면 캐시만 남는다.
+// 전환 화면을 연 뒤 뒤에서 새로 조회한다. 그동안 그 fzf(--listen) 맨 위 테두리에서 로더를 돌리고,
+// 끝나면 캐시 다시 읽기와 「몇 시 기준 최신화 완료」를 보낸다. fzf 가 이미 닫혔으면 캐시만 남는다.
+const SPIN_MS = 120;
 async function refresh() {
-  await fresh();
-  const port = process.env.FZF_PORT; if (!port) return;
+  const port = process.env.FZF_PORT;
+  const post = body => fetch(`http://127.0.0.1:${port}`, { method: 'POST', headers: { 'x-api-key': process.env.FZF_API_KEY || '' }, body }).then(r => r.ok, () => false);
+  let done = false, failed = false;
+  const job = fresh().catch(() => { failed = true; }).finally(() => { done = true; });
+  for (let i = 1; port && !done; i++) { if (!await post(`change-border-label[${loadingLabel(i)}]`)) break; await sleep(SPIN_MS); }
+  await job;
+  if (!port) return;
   const me = (...a) => [process.execPath, fileURLToPath(import.meta.url), ...a].map(x => `'${x.replaceAll("'", "'\\''")}'`).join(' ');
-  const body = `transform-header(${me('header')})+transform-footer(${me('footer')})+reload(${me('rows')})`;   // reload 를 맨 뒤에: --track 과 함께면 reload 뒤에 이은 동작은 실행되지 않는다
-  await fetch(`http://127.0.0.1:${port}`, { method: 'POST', headers: { 'x-api-key': process.env.FZF_API_KEY || '' }, body }).catch(() => { });
+  const label = failed ? ' ⚠️ 최신화 실패 — 이전 값 그대로 ' : doneLabel(loadCache(CACHE)?.at ?? Date.now());
+  // reload 를 맨 뒤에: --track 과 함께면 reload 뒤에 이은 동작은 실행되지 않는다
+  await post(`change-border-label[${label}]+transform-header(${me('header')})+transform-footer(${me('footer')})+reload(${me('rows')})`);
 }
-// 도움말 2줄. --stale: 캐시 값을 보여주는 중이라 갱신 중임을 알린다.
+// 도움말 2줄. --stale: 캐시 값을 보여주는 중 (갱신 중 표시는 맨 위 테두리가 맡는다).
 function footer(flags) {
   const c = loadCache(CACHE); const best = c && view(c).best;
-  const note = !c ? '' : flags.has('--stale') ? ` · ${ago(c.at)} 값 — 갱신 중…` : ` · ${ago(c.at)} 갱신`;
+  const note = !c ? '' : flags.has('--stale') ? ` · ${ago(c.at)} 값` : ` · ${ago(c.at)} 갱신`;
   out(`▶ 지금 계정 · 여유 많은 순${best ? ` · 추천 ${best.alias}` : ''}${note}\n↑↓ 이동 · Enter 전환 · Esc 취소`);
 }
 
@@ -115,6 +123,7 @@ async function apply(input, flags) {
   let p = a ? await usage.probe(a.alias) : null;
   if (!p) { const rows = await Promise.all(all.map(x => usage.probe(x.alias))); p = rows.find(r => nameOf(r) === input.toLowerCase()) || null; }   // 로그인 이메일 앞부분으로도 받는다
   if (!p) { out(`등록되지 않은 계정: ${input}`); process.exitCode = 2; return; }
+  if (conf.exclude.some(x => [p.alias, nameOf(p)].includes(String(x).toLowerCase()))) { out(`제외된 계정: ${input} (~/.config/claude-switch.json 의 exclude)`); process.exitCode = 2; return; }
   if (!p.ok) { out(`⚠️ ${p.alias} 계정은 지금 쓸 수 없어 전환하지 않았습니다 (사용량 확인 불가 — 로그인 만료일 수 있음)\n   재로그인: ${p.dir ? `CLAUDE_CONFIG_DIR=${p.dir} ` : ''}claude auth login`); process.exitCode = 1; return; }
   const name = nameOf(p);
   mkdirSync(join(HOME, '.config'), { recursive: true });

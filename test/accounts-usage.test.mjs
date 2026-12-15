@@ -84,3 +84,12 @@ test('lines: 기본 폴더가 개별 계정 폴더와 같은 계정이면 기본
   assert.match(accountLines(rows, DEFAULT_ALIAS).lines[1].text, /^▶ clarence/);   // 기본을 쓰는 중이면 같은 계정 줄에 ▶
   assert.deepEqual(accountLines([r(DEFAULT_ALIAS, 'solo@x.y', 10), r('claribel', 'claribel@x.y', 30)], 'claribel').lines.map(l => l.alias), [DEFAULT_ALIAS, 'claribel']);   // 겹치지 않으면 그대로
 });
+
+test('exclude: 설정의 제외 목록에 든 계정은 폴더 별칭·로그인 이름 어느 쪽으로든 빠진다', () => {
+  const h = home();
+  assert.deepEqual(createAccounts({ home: h, exclude: ['WORK'] }).list().map(a => a.alias), [DEFAULT_ALIAS, 'alt']);
+  const r = (alias, account, week) => ({ alias, account, ok: true, usage: { week, session: 0, models: [] } });
+  const rows = [r('a', 'Clotho@x.y', 10), r('b', 'b@x.y', 20), r('clarimond', 'clarimond@x.y', 5)];
+  assert.deepEqual(accountLines(rows, 'b', { exclude: ['clotho', 'Clarimond'] }).lines.map(l => l.alias), ['b']);
+  assert.equal(accountLines(rows, 'b', { exclude: ['clarimond'] }).best.alias, 'a');
+});

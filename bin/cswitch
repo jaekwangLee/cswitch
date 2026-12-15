@@ -15,7 +15,8 @@ if [ -z "$name" ]; then
     stale=(--stale)
     # 캐시를 바로 띄우고 바로 조작할 수 있게 한다. 새 조회는 뒤에서 돌고, 끝나면 fzf(--listen)에 캐시 다시 읽기를 보낸다 (커서는 같은 계정에 그대로)
     FZF_API_KEY="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; export FZF_API_KEY
-    live=(--listen --with-shell='bash -c' --bind="start:execute-silent($(q refresh))" --id-nth=1 --track)
+    live=(--listen --with-shell='bash -c' --bind="start:execute-silent($(q refresh))" --id-nth=1 --track
+          --border-label=' ⠋ 최신 사용량 불러오는 중… (지금은 이전 값) ')   # 맨 위 테두리. refresh 가 로더를 돌리고 끝나면 완료 시각으로 바꾼다
   else
     printf '계정 사용량을 읽는 중…\r' >&2
     data="$("${M[@]}" list)"
