@@ -14,10 +14,10 @@ const HOME = homedir();
 const AGENT = process.env.JK_AGENT_HOME || null;                    // 선택: JK Agent OS 설치 폴더 (Slack 서버 계정도 함께 전환)
 const POINTER = join(HOME, '.config', 'claude-account');          // ~/.zshrc 의 claude() 가 읽는다 (비어 있으면 기본 계정)
 const DESKTOP_POINTER = join(HOME, '.config', 'claude-desktop-account');   // 마지막으로 연 데스크탑 계정(이메일 앞부분) — 실행 앱 「Claude (cswitch)」 가 읽는다
-const SETTINGS = join(HOME, '.config', 'claude-switch.json');     // { claudeBin, desktopMain: 기존 데스크탑 앱에 로그인된 계정 이름 }
-const conf = { claudeBin: 'claude', desktopMain: null, ...(existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, 'utf8')) : {}) };
+const SETTINGS = join(HOME, '.config', 'claude-switch.json');     // { claudeBin, desktopMain: 기존 데스크탑 앱에 로그인된 계정 이름, exclude: 전환 대상에서 뺄 계정 이름들 }
+const conf = { claudeBin: 'claude', desktopMain: null, exclude: [], ...(existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, 'utf8')) : {}) };
 
-const accounts = createAccounts();
+const accounts = createAccounts({ exclude: conf.exclude });
 const usage = createUsage({ claudeBin: conf.claudeBin, cwd: join(HOME, '.cache', 'cswitch'), accounts });
 const pointer = () => { try { return readFileSync(POINTER, 'utf8').trim() || DEFAULT_ALIAS; } catch { return DEFAULT_ALIAS; } };
 const nameOf = r => (r.account ? r.account.split('@')[0].toLowerCase() : r.alias);
@@ -29,7 +29,7 @@ async function fresh() {
   const rows = await Promise.all(accounts.list().map(a => usage.probe(a.alias)));
   saveCache(CACHE, rows); return { at: Date.now(), rows };
 }
-const view = c => accountLines(c.rows, pointer());
+const view = c => accountLines(c.rows, pointer(), { exclude: conf.exclude });
 const printRows = c => { for (const l of view(c).lines) out(`${l.alias}\t${l.text}`); };
 // list: 새로 조회해 머리글(#)과 줄을 낸다. --cached: 캐시만 (없으면 종료코드 1). rows: 캐시의 줄만 (fzf reload 용).
 async function list(flags) {
@@ -115,6 +115,7 @@ async function apply(input, flags) {
   let p = a ? await usage.probe(a.alias) : null;
   if (!p) { const rows = await Promise.all(all.map(x => usage.probe(x.alias))); p = rows.find(r => nameOf(r) === input.toLowerCase()) || null; }   // 로그인 이메일 앞부분으로도 받는다
   if (!p) { out(`등록되지 않은 계정: ${input}`); process.exitCode = 2; return; }
+  if (conf.exclude.some(x => [p.alias, nameOf(p)].includes(String(x).toLowerCase()))) { out(`제외된 계정: ${input} (~/.config/claude-switch.json 의 exclude)`); process.exitCode = 2; return; }
   if (!p.ok) { out(`⚠️ ${p.alias} 계정은 지금 쓸 수 없어 전환하지 않았습니다 (사용량 확인 불가 — 로그인 만료일 수 있음)\n   재로그인: ${p.dir ? `CLAUDE_CONFIG_DIR=${p.dir} ` : ''}claude auth login`); process.exitCode = 1; return; }
   const name = nameOf(p);
   mkdirSync(join(HOME, '.config'), { recursive: true });
