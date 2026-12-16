@@ -12,7 +12,7 @@ import { syncDesktopSessions, runningDesktopPid, profileHasSessions, syncDesktop
 
 const HOME = homedir();
 const AGENT = process.env.JK_AGENT_HOME || null;                    // 선택: JK Agent OS 설치 폴더 (Slack 서버 계정도 함께 전환)
-const POINTER = join(HOME, '.config', 'claude-account');          // ~/.zshrc 의 claude() 가 읽는다 (비어 있으면 기본 계정)
+const POINTER = join(HOME, '.config', 'claude-account');          // shim/claude 가 읽는다 (비어 있으면 기본 계정)
 const DESKTOP_POINTER = join(HOME, '.config', 'claude-desktop-account');   // 마지막으로 연 데스크탑 계정(이메일 앞부분) — 실행 앱 「Claude (cswitch)」 가 읽는다
 const SETTINGS = join(HOME, '.config', 'claude-switch.json');     // { claudeBin, desktopMain: 기존 데스크탑 앱에 로그인된 계정 이름, exclude: 전환 대상에서 뺄 계정 이름들 }
 const conf = { claudeBin: 'claude', desktopMain: null, exclude: [], ...(existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, 'utf8')) : {}) };

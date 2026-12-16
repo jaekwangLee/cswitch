@@ -1,0 +1,16 @@
+#!/bin/bash
+# PATH 맨 앞에 놓이는 claude. 셸 함수를 거치지 않는 호출(스크립트·Python 안의 claude)도 cswitch 로 고른 계정으로 실행한다.
+#   CLAUDE_CONFIG_DIR 를 직접 지정했으면 그대로 쓴다. CSWITCH_OFF=1 이면 계정을 정하지 않는다 (기본 ~/.claude).
+if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -z "${CSWITCH_OFF:-}" ]; then
+  a="$(cat "$HOME/.config/claude-account" 2>/dev/null)"
+  if [ -n "$a" ] && [ -d "$HOME/.claude-$a" ]; then export CLAUDE_CONFIG_DIR="$HOME/.claude-$a"; fi
+fi
+# PATH 에서 이 파일이 아닌 다음 claude 를 실행한다
+IFS=: read -r -a dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+  [ -n "$d" ] || continue
+  f="$d/claude"
+  if [ -f "$f" ] && [ -x "$f" ] && ! [ "$f" -ef "$0" ]; then exec "$f" "$@"; fi
+done
+echo "cswitch: claude 를 찾지 못했습니다 (PATH 확인)" >&2
+exit 127

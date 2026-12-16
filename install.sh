@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cswitch 설치: 필요한 프로그램을 점검하고 ~/.zshrc 에 alias 와 셸 함수를 한 번만 추가한다.
+# cswitch 설치: 필요한 프로그램을 점검하고 ~/.zshrc 에 alias 와 셸 설정을 한 번만 추가한다.
 # 다시 실행해도 같은 줄을 또 넣지 않는다. 로그인은 하지 않는다 (README 「처음 설정」).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -9,6 +9,8 @@ miss=0
 
 ok()   { printf '  ✓ %s\n' "$1"; }
 bad()  { printf '  ✗ %s\n      → %s\n' "$1" "$2"; miss=1; }
+# shim 이 아닌 진짜 claude 가 PATH 에 있는지
+real_claude() { local f; while IFS= read -r f; do [ "$f" -ef "$ROOT/shim/claude" ] || return 0; done < <(type -aP claude); return 1; }
 
 echo "필요한 프로그램 점검"
 [ "$(uname)" = "Darwin" ] && ok "macOS" || bad "macOS 가 아님" "데스크탑 앱 전환은 macOS 에서만 동작합니다"
@@ -19,9 +21,9 @@ if command -v node >/dev/null; then
     && ok "node $v" || bad "node $v (22.5 이상 필요)" "brew install node"
 else bad "node 없음" "brew install node"; fi
 command -v fzf >/dev/null && ok "fzf" || bad "fzf 없음" "brew install fzf"
-command -v claude >/dev/null && ok "claude (Claude Code CLI)" || bad "claude 없음" "https://docs.claude.com/en/docs/claude-code 의 설치 명령을 실행"
+real_claude && ok "claude (Claude Code CLI)" || bad "claude 없음" "https://docs.claude.com/en/docs/claude-code 의 설치 명령을 실행"
 
-chmod +x "$ROOT/bin/cswitch"
+chmod +x "$ROOT/bin/cswitch" "$ROOT/shim/claude"
 echo
 if grep -qF "$MARK" "$RC" 2>/dev/null; then
   echo "~/.zshrc 에 이미 설정돼 있어 건너뜀 ($RC)"
