@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { saveCache, loadCache, ago, loadingLabel, doneLabel } from '../lib/cache.mjs';
+import { saveCache, loadCache, ago, loadingLabel, failedLabel, doneLabel, stamp } from '../lib/cache.mjs';
 
 const file = () => join(mkdtempSync(join(tmpdir(), 'cswitch-cache-')), 'usage.json');
 
@@ -36,5 +36,15 @@ test('label: 불러오는 중엔 프레임마다 로더가 돌고, 끝나면 몇
   assert.equal(loadingLabel(0), loadingLabel(10));
   for (const f of frames) assert.match(f, /불러오는 중/);
   assert.equal(doneLabel(new Date(2026, 11, 15, 9, 5).getTime()), ' ✓ 09:05 기준 최신 정보 · 최신화 완료 ');
-  for (const t of [...frames, doneLabel(0)]) assert.doesNotMatch(t, /[[\]]/);   // fzf 동작 인자를 [] 로 감싸 보낸다
+  for (const t of [...frames, doneLabel(0), loadingLabel(0, 0), failedLabel(0)]) assert.doesNotMatch(t, /[[\]]/);   // fzf 동작 인자를 [] 로 감싸 보낸다
+});
+
+test('label: 「이전 값」 대신 지금 보이는 값이 언제 갱신된 것인지 보여준다 — 오늘이면 시각, 아니면 날짜까지', () => {
+  const now = new Date(2026, 11, 17, 8, 30).getTime();
+  assert.equal(stamp(new Date(2026, 11, 17, 8, 5).getTime(), now), '08:05');
+  assert.equal(stamp(new Date(2026, 11, 16, 23, 50).getTime(), now), '12/16 23:50');
+  assert.equal(loadingLabel(0, new Date(2026, 11, 17, 8, 5).getTime(), now), ' ⠋ 최신 사용량 불러오는 중… (08:05 기준 값) ');
+  assert.equal(loadingLabel(0), ' ⠋ 최신 사용량 불러오는 중… ');   // 캐시가 없으면 시각을 지어내지 않는다
+  assert.equal(failedLabel(new Date(2026, 11, 17, 8, 5).getTime(), now), ' ⚠️ 최신화 실패 — 08:05 기준 값 그대로 ');
+  for (const t of [loadingLabel(3, 0, now), failedLabel(0, now)]) assert.doesNotMatch(t, /이전 값/);
 });

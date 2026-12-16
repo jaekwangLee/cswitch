@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAccounts, DEFAULT_ALIAS } from '../lib/accounts.mjs';
 import { createUsage, accountLines } from '../lib/usage.mjs';
-import { saveCache, loadCache, ago, loadingLabel, doneLabel } from '../lib/cache.mjs';
+import { saveCache, loadCache, ago, loadingLabel, failedLabel, doneLabel } from '../lib/cache.mjs';
 import { createAutoregen, parseInterval, launchPath, DEFAULT_MIN } from '../lib/autoregen.mjs';
 import { syncDesktopSessions, runningDesktopPid, profileHasSessions, syncDesktopConfig, strayMainPid } from '../lib/desktop.mjs';
 
@@ -45,12 +45,13 @@ async function refresh() {
   const port = process.env.FZF_PORT;
   const post = body => fetch(`http://127.0.0.1:${port}`, { method: 'POST', headers: { 'x-api-key': process.env.FZF_API_KEY || '' }, body }).then(r => r.ok, () => false);
   let done = false, failed = false;
+  const shown = loadCache(CACHE)?.at;   // 새 값을 받기 전까지 화면에 떠 있는 값의 갱신 시각
   const job = fresh().catch(() => { failed = true; }).finally(() => { done = true; });
-  for (let i = 1; port && !done; i++) { if (!await post(`change-border-label[${loadingLabel(i)}]`)) break; await sleep(SPIN_MS); }
+  for (let i = 1; port && !done; i++) { if (!await post(`change-border-label[${loadingLabel(i, shown)}]`)) break; await sleep(SPIN_MS); }
   await job;
   if (!port) return;
   const me = (...a) => [process.execPath, fileURLToPath(import.meta.url), ...a].map(x => `'${x.replaceAll("'", "'\\''")}'`).join(' ');
-  const label = failed ? ' ⚠️ 최신화 실패 — 이전 값 그대로 ' : doneLabel(loadCache(CACHE)?.at ?? Date.now());
+  const label = failed ? failedLabel(shown) : doneLabel(loadCache(CACHE)?.at ?? Date.now());
   // reload 를 맨 뒤에: --track 과 함께면 reload 뒤에 이은 동작은 실행되지 않는다
   await post(`change-border-label[${label}]+transform-header(${me('header')})+transform-footer(${me('footer')})+reload(${me('rows')})`);
 }
@@ -203,6 +204,7 @@ else if (cmd === 'regen') await regen();
 else if (cmd === 'autoregen') autoregen(rest);
 else if (cmd === 'header') { const c = loadCache(CACHE); if (c) out(view(c).header); }
 else if (cmd === 'footer') footer(flags);
+else if (cmd === 'loading-label') out(loadingLabel(0, loadCache(CACHE)?.at));   // 전환 화면 첫 테두리 문구
 else if (cmd === 'desktop') out(openDesktop());
 else if (cmd === 'watch') await watchDesktop();
 else if (cmd === 'sync') out(JSON.stringify(syncDesktopSessions()));
