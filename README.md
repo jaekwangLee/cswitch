@@ -82,6 +82,8 @@ claude                          # 고른 계정으로 실행
 git -C ~/cswitch pull && ~/cswitch/install.sh
 ```
 
+업데이트한 뒤에는 터미널을 새로 엽니다.
+
 ***
 
 ## 자세한 설명
@@ -100,7 +102,7 @@ git -C ~/cswitch pull && ~/cswitch/install.sh
 
 → 3단계 첫 줄: `ACCOUNTS=(alice alice-kim alice-side)`
 
-- 이름 없는 기본 폴더 `~/.claude`는 목록에 `기본`으로 나옵니다. 쓰려면 `command claude auth login`으로 로그인합니다.
+- 이름 없는 기본 폴더 `~/.claude`는 목록에 `기본`으로 나옵니다. 쓰려면 `CSWITCH_OFF=1 claude auth login`으로 로그인합니다.
 - 이메일 앞부분이 같은 계정 두 개(`me@a.com`, `me@b.com`)는 데스크탑 프로필이 겹치므로 함께 쓰지 않습니다.
 
 cswitch 안에서 쓰이는 이름은 두 가지입니다.
@@ -143,7 +145,9 @@ CLAUDE_CONFIG_DIR=~/.claude-alice-side claude auth login
 
 ### 동작 원리
 
-- 터미널: 고른 폴더 이름을 `~/.config/claude-account`에 적고, 셸 함수 `claude()`가 `CLAUDE_CONFIG_DIR=~/.claude-<폴더 이름>`으로 실행합니다. `기본`을 고르면 파일이 비워져 `~/.claude`로 실행됩니다. 함수를 거치지 않으려면 `command claude`를 씁니다.
+- 터미널: 고른 폴더 이름을 `~/.config/claude-account`에 적고, PATH 맨 앞의 `shim/claude`가 `CLAUDE_CONFIG_DIR=~/.claude-<폴더 이름>`으로 실행합니다. 스크립트·Python 안에서 부르는 `claude`도 같은 계정을 씁니다. `기본`을 고르면 파일이 비워져 `~/.claude`로 실행됩니다. 고른 계정을 무시하고 기본 `~/.claude`로 실행하려면 `CSWITCH_OFF=1 claude`를 씁니다 (`command claude`도 고른 계정을 따릅니다). `CLAUDE_CONFIG_DIR`를 직접 지정하면 그 값을 씁니다.
+- `~/.zshrc`에서 cswitch 블록보다 뒤에 다른 `claude` 폴더를 PATH 앞에 추가하면 스크립트에는 적용되지 않습니다. cswitch 블록을 파일 맨 끝에 둡니다.
+- `~/.zshrc`를 읽지 않는 launchd·cron 작업에는 적용되지 않습니다. 그 작업의 PATH 맨 앞에 `<cswitch 폴더>/shim`을 넣으면 적용됩니다.
 - 이미 실행 중인 `claude`는 시작한 계정 그대로 갑니다.
 - 토큰·인증 파일은 읽지 않습니다. 계정·사용량은 `claude auth status`와 `claude -p /usage` 출력만 씁니다 (모델 호출 없음). 계정마다 조회하므로 선택 화면이 뜨기까지 몇 초에서 십수 초 걸립니다.
 - `install.sh`는 node·fzf·claude를 점검하고 `~/.zshrc`에 `# >>> cswitch >>>` 블록을 추가합니다. 다시 실행해도 한 번만 들어갑니다. 실행 앱 `Claude (cswitch)`와 감시기는 다시 실행할 때마다 새로 만듭니다 (cswitch 폴더·node 경로가 바뀌었을 때도 다시 실행).
@@ -175,7 +179,8 @@ bin/cswitch.mjs            list / apply / sync
 lib/accounts.mjs           ~/.claude-<이름> 폴더 발견
 lib/usage.mjs              /usage 파싱 · 계정 줄 목록
 lib/desktop.mjs            세션 목록 연결 · 구성 편집(MCP) 설정 맞춤 · 실행 중인 프로필 감지
-shell/claude-account.zsh   claude() 셸 함수
+shell/claude-account.zsh   PATH 에 shim 등록 · claude() 셸 함수
+shim/claude                고른 계정으로 진짜 claude 실행
 test/                      node --test
 ```
 
