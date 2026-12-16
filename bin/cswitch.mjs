@@ -2,12 +2,13 @@
 // 토큰·인증 파일은 읽지 않는다. 계정 판별은 `claude auth status`·`/usage` 출력만 쓴다.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAccounts, DEFAULT_ALIAS } from '../lib/accounts.mjs';
 import { createUsage, accountLines } from '../lib/usage.mjs';
 import { saveCache, loadCache, ago, loadingLabel, doneLabel } from '../lib/cache.mjs';
+import { createAutoregen, parseInterval, launchPath, DEFAULT_MIN } from '../lib/autoregen.mjs';
 import { syncDesktopSessions, runningDesktopPid, profileHasSessions, syncDesktopConfig, strayMainPid } from '../lib/desktop.mjs';
 
 const HOME = homedir();
@@ -52,6 +53,33 @@ async function refresh() {
   const label = failed ? ' ⚠️ 최신화 실패 — 이전 값 그대로 ' : doneLabel(loadCache(CACHE)?.at ?? Date.now());
   // reload 를 맨 뒤에: --track 과 함께면 reload 뒤에 이은 동작은 실행되지 않는다
   await post(`change-border-label[${label}]+transform-header(${me('header')})+transform-footer(${me('footer')})+reload(${me('rows')})`);
+}
+// launchd 가 주기마다 부르는 갱신. 모든 계정이 실패하면(잠자기 직후 네트워크 끊김 등) 캐시를 덮지 않는다 — 이전 값이 「확인 불가」로 바뀌지 않게.
+async function regen() {
+  const rows = await Promise.all(accounts.list().map(a => usage.probe(a.alias).catch(() => null)));
+  if (!rows.some(r => r?.ok)) { out(`${new Date().toISOString()} 모든 계정 조회 실패 — 캐시 유지 (${[...new Set(rows.map(r => r?.failed || (r?.account ? 'parse' : 'auth')))].join(',')})`); return; }
+  saveCache(CACHE, rows.filter(Boolean));
+}
+function autoregen(rest) {
+  const ar = createAutoregen({ home: HOME });
+  const op = rest.find(x => !x.startsWith('--')) || 'on';
+  const opt = rest.find(x => x.startsWith('--autoregen='));
+  if (op === 'off') { out(ar.off() ? '✓ 백그라운드 최신화 끔' : '이미 꺼져 있음'); return; }
+  if (op === 'status') {
+    const s = ar.status(), c = loadCache(CACHE);
+    out(s.on ? `켜짐 · ${s.minutes}분마다${s.loaded ? '' : ' (launchd 에 올라가 있지 않음 — cswitch --autoregen 으로 다시 켜기)'}` : '꺼짐');
+    if (c) out(`마지막 갱신 ${ago(c.at)}`);
+    return;
+  }
+  if (op !== 'on') { out('usage: cswitch --autoregen[=10m] [on|off|status]'); process.exitCode = 2; return; }
+  const minutes = opt ? parseInterval(opt.slice('--autoregen='.length)) : DEFAULT_MIN;
+  if (minutes == null) { out('주기는 5분~24시간 사이로 적습니다 (예: --autoregen=10m, --autoregen=1h)'); process.exitCode = 2; return; }
+  try {
+    const node = process.env.CSWITCH_NODE || process.execPath;   // 래퍼가 찾은 경로 그대로 (brew 의 버전 폴더 경로는 업그레이드하면 사라진다)
+    const script = fileURLToPath(import.meta.url), path = launchPath({ envPath: process.env.PATH, shimDir: join(dirname(dirname(script)), 'shim'), node });
+    const r = ar.on({ minutes, node, script, path, user: userInfo().username });   // USER 가 없으면 claude 가 키체인 로그인을 못 찾는다
+    out(`✓ ${minutes}분마다 백그라운드에서 사용량 최신화 (지금 한 번 바로 실행)\n  끄기: cswitch --autoregen off · 상태: cswitch --autoregen status\n  기록: ${r.log}`);
+  } catch (e) { out(`✗ launchd 등록 실패${e.detail ? ` — ${e.detail}` : ''}`); process.exitCode = 1; }
 }
 // 도움말 2줄. --stale: 캐시 값을 보여주는 중 (갱신 중 표시는 맨 위 테두리가 맡는다).
 function footer(flags) {
@@ -171,6 +199,8 @@ if (cmd === 'list') await list(flags);
 else if (cmd === 'rows') { const c = loadCache(CACHE); if (c) printRows(c); }
 else if (cmd === 'refresh') spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh-run'], { stdio: 'ignore', detached: true }).unref();   // fzf 가 실행 셸을 정리해도 살아남게 분리
 else if (cmd === 'refresh-run') await refresh();
+else if (cmd === 'regen') await regen();
+else if (cmd === 'autoregen') autoregen(rest);
 else if (cmd === 'header') { const c = loadCache(CACHE); if (c) out(view(c).header); }
 else if (cmd === 'footer') footer(flags);
 else if (cmd === 'desktop') out(openDesktop());
