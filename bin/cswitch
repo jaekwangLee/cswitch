@@ -5,6 +5,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NODE="${CSWITCH_NODE:-$(command -v node)}"
+case "${1:-}" in --autoregen|--autoregen=*) CSWITCH_NODE="$NODE" exec "$NODE" "$ROOT/bin/cswitch.mjs" autoregen "$@";; esac   # 백그라운드 사용량 최신화 켜기·끄기
 flags=(); name=""
 for a in "$@"; do case "$a" in --*) flags+=("$a");; *) name="$a";; esac; done
 if [ -z "$name" ]; then
